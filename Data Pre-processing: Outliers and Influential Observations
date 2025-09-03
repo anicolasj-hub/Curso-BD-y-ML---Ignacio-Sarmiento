@@ -1,0 +1,496 @@
+---
+title: |
+  <img src="banner.jpg" class="responsive" />
+  <br>
+  <br>
+  Data pre-processing: Visualizing and handling Missing Values
+author:
+  - name: Julian David Rojas Aguilar
+    affiliation: Universidad de los Andes
+  - name: Gustavo Castillo-Alvarez
+    affiliation: Universidad de los Andes  
+  - name: Ignacio Sarmiento-Barbieri
+    affiliation: Universidad de los Andes
+format:
+  html:
+    embed-resources: true
+    theme: simplex
+    highlight-style: tango
+    toc: true
+    toc-depth: 4
+    toc-location: left
+    code-fold: false
+    code-tools: true
+    link-external-newwindow: true
+    fig-align: center
+    fig-width: 8
+    fig-height: 6
+    css: styles.css
+---
+
+<style type="text/css">
+
+.responsive {
+ width: 100%;
+ height: 25%;
+}
+
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    z-index: 2;
+    color: #fff;
+    background-color: #1B175E;
+    border-color: #337ab7;
+}
+h1, h2, h3, h4 {
+    color: #000002;
+    background-color: #1B175E;
+    background-image:
+      linear-gradient(to right,
+       #fff, #ffff00
+     );
+
+}
+
+h1, h2, h3, h4, p {
+    color: #000002;
+}
+
+a {
+    color: #1B175E;
+}
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, cache = TRUE, dpi = 300)
+```
+
+Welcome to this tutorial that covers the content of the first complementary session. This session will deepen our understanding of how to deal with missing data in R.[^fn-1] 
+
+[^fn-1]: The "usual" disclaimers apply. If you have comments or suggestions, please send a message via `Slack.` They are welcome and will be considered in your final grade. 
+
+*Acknowledgement: Most of the materials listed here were contributed by previous TAs, especially [Eduard-Martínez](https://eduard-martinez.github.io/), [Lucas Gomes Tobon](https://lgomezt.github.io/), Valentina Laverde and Andres Felipe Rengifo. We are truly grateful for their help.*
+
+# Class Exercise
+
+During today's class we'll do an exercise in small groups of 3 or 4 people (depending on the quorum we have in class). The purpose of the exercise is getting our first hands-on experience with GitHub in our class and applying what we'll learn in today's tutorial. The instructions are:
+
+1. One of the team members should fork the following [GitHub repository](https://github.com/guscastilloa/BDML-ex1-template) and name it `BDML-ex1-groupX` where `X` will be the number of the group assigned during class when the professor creates the breakout rooms.
+2. The owner of the repository should invite the other team members to the repository as *contributors*, as well as professor Gustavo ([`guscastilloa`](https://github.com/guscastilloa) on GitHub).  
+3. The team should split the work to do the following task: Impute missing values to variable `y_salary_m` using **two methods** from this notebook and implement them in the dedicated scripts `impute1.R` and `impute2.R`.
+4. The team should compare the two methods and write a short conclusion in the `conclusions.md` file in the repository. 
+
+The dedicated instructions to two missing value imputation methods are in the rest of this notebook, so **read attentively** and do not hesitate to raise your hand if you have questions. The professor will be passing by each breakout room of the students to check up on you. 
+
+# Initial configuration
+
+To load the required packages for this session we are using the `pacman` package, that simplifies the package management task that we described in the *"Instalando R y Rstudio"* tutorial.
+
+```{r}
+# install pacman
+if(!require(pacman)) install.packages("pacman") ; require(pacman)
+
+# require/install packages on this session
+p_load(rio, # import/export data
+       tidyverse, # tidy-data
+       skimr, # summary data
+       visdat, # visualizing missing data
+       corrplot, # Correlation Plots 
+       stargazer) # tables/output to TEX. 
+```
+
+# Loading and inspecting data
+
+Next we are going to import a portion of the GEIH data that will be used in the **problem-set 1**. The data dictionary is available [here](https://ignaciomsarmiento.github.io/GEIH2018_sample/dictionary.html)
+
+```{r}
+## load data
+df <- import("https://github.com/ignaciomsarmiento/datasets/blob/main/GEIH_sample1.Rds?raw=true")
+```
+
+to simplify the data handling we are going to set is as a tibble to leverage the benefits described in the *"Limpieza de datos con tidyverse"* tutorial
+
+```{r}
+db <- as_tibble(df) ## from dataframe to tibble
+```
+
+## Inspecting data
+
+To print in console both first or last database observations:
+
+```{r}
+## print data
+head(db)
+tail(db)
+```
+
+You can get a complete description of the database using the `skim()` function of the `skimr` library. However, you can also produce summary statistics of a variable using `summary()` function. Let me show you an example:
+
+```{r}
+## summary db
+skim(db) %>% head()
+
+## summary var
+summary(db$y_salary_m)
+```
+
+We can also describe a subset of all variables using Stargazer:
+
+```{r}
+des_vars <- c("y_salary_m", "sex", "age")
+stargazer(df[des_vars], type="text")
+```
+
+I strongly recommend you invest your time learning the Stargazer package [here](https://libguides.princeton.edu/R-stargazer) because it can be very useful. 
+
+# Visualizing data (optional)
+
+## A gentle introduction to ggplot
+
+We can make graphs in several ways, but `ggplot2` is one of the most elegant and most versatile. The "gg" in ggplot stand for **Grammar of Graphics**, a coherent system that allows you to compose graphs by combining independent components [(Wickham, Çetinkaya-Rundel and Grolemund, 2023, Ch 1)](https://r4ds.hadley.nz/data-visualize).
+
+The **basic** steps to create a ggplot graph are
+
+1. Call the `ggplot()` function which creates a blank canvas
+2. Specify aesthetic mappings, which specifies how you want to map variables to visual aspects in to the x- and y-axes.
+3. You then add new layers that are geometric objects which will show up on the plot. For example in a scatter plot we add `geom_point` to add a layer with points (dot) elements as the geometric shapes to represent the data
+
+Then you can add other elements to the graph (titles, labels, themes) to make them more attractive and easy to understand.
+
+This section is an introduction to ggplot but there are a lot of resources where you can deepen your understanding and we invite you to look some of them [here](https://r4ds.hadley.nz/data-visualize#summary) and [here](https://uc-r.github.io/ggplot_intro)
+
+```{r}
+## data + mapping
+ggplot(data = db , mapping = aes(x = age , y = y_ingLab_m))
+```
+
+```{r}
+## + geometry
+ggplot(data = db , mapping = aes(x = age , y = y_ingLab_m)) +
+geom_point(col = "red" , size = 0.5)
+```
+
+```{r}
+## by group
+ggplot(data = db , 
+       mapping = aes(x = age , y = y_ingLab_m , group=as.factor(formal) , color=as.factor(formal))) +
+       geom_point()
+```
+
+You can save the chart in an object:
+
+```{r}
+## density: income by sex
+p <- ggplot(data=db) + 
+     geom_histogram(mapping = aes(x=y_ingLab_m , group=as.factor(sex) , fill=as.factor(sex)))
+p
+```
+
+And you can add attributes to the object that contains the chart:
+
+```{r}
+p + scale_fill_manual(values = c("0"="red" , "1"="blue") , label = c("0"="Hombre" , "1"="Mujer") , name = "Sexo")
+```
+
+Boxplot chart:
+
+```{r}
+## box_plot: estrato1 vs totalHoursWorked
+box_plot <- ggplot(data=db , mapping = aes(as.factor(estrato1) , totalHoursWorked)) + 
+            geom_boxplot() 
+box_plot
+```
+
+```{r}
+## add another geometry
+box_plot <- box_plot +
+            geom_point(aes(colour=as.factor(sex))) +
+            scale_color_manual(values = c("0"="red" , "1"="blue") , label = c("0"="Hombre" , "1"="Mujer") , name = "Sexo")
+box_plot
+```
+
+```{r}
+## add theme
+box_plot + theme_test()
+```
+
+Notice how we created the plot essentially by adding "+" on top of the original empty `ggplot()` the different elements we desired like the "Geoms" (see geoms [here](https://ggplot2.tidyverse.org/reference/#geoms)) `geom_boxplot`, `geom_point`, and the other elements. 
+
+# Missing Values
+
+Frequently, certain predictors within a dataset lack values for specific observations. These gaps in data can occur structurally, or sometimes, values are not determined or unavailable during the model development phase.
+
+Understanding the reasons behind these absent values is crucial. A key aspect to consider is whether the pattern of missing data correlates with the outcome, a phenomenon known as "informative missingness." This missing type is revealing and can introduce notable bias into the model.
+
+It's essential to differentiate missing data from censored data. Censored data refers to cases where the exact value is unknown, but some information about its range or limit is available. The treatment of censored data varies based on the model's purpose. In traditional statistical models aimed at interpretation or inference, assumptions about the censoring mechanism are typically incorporated formally. In contrast, for predictive models, it's more usual to handle these as regular missing data or to substitute the censored value as the observed value. For instance, if a measurement in an observation falls below the detection threshold, the threshold value might be used instead of the actual value.
+
+In practice, missing values are more commonly associated with predictor variables rather than with the observations themselves. Consequently, the absence of data might be concentrated within specific predictors rather than distributed randomly across all predictors. Sometimes, the extent of missing data in a particular predictor is significant enough to warrant its exclusion from further modeling processes.
+
+In scenarios where missing values are predominantly found in certain observations, large datasets can generally tolerate the removal of these observations, provided the missingness is non-informative. However, in smaller datasets, the cost of removing observations is higher, and alternative methods may be more suitable.
+
+If opting not to remove data with missing values, there are several strategies available, some of which will be explored here. Additional methods for addressing missing data, not covered in this course, also exist and can be applied depending on the specific circumstances and requirements of the data analysis.
+
+## Visualizing Missing Values
+
+To visualize the number missing values in our data we can create a data set with number of missing values for each variable.
+ 
+```{r}
+# we can use skim as a dataset. 
+db_miss <- skim(db) %>% select( skim_variable, n_missing)
+```
+
+It is useful to calculate the percent of missing values
+
+```{r}
+# number of observations
+Nobs <- nrow(db) 
+Nobs
+```
+
+```{r}
+# percentage of missing
+db_miss<- db_miss %>% mutate(p_missing= n_missing/Nobs)
+head(db_miss)
+```
+
+```{r}
+# sort in descending order 
+db_miss <- db_miss %>% arrange(-n_missing) ## or arrange(desc(n_missing))
+```
+
+```{r}
+### Keep only variables with missing 
+db_miss<- db_miss %>% filter(n_missing!= 0)
+```
+
+We can see the variables with the higher and lowest numbers of missing
+
+```{r}
+head(db_miss, 10)
+```
+
+```{r}
+tail(db_miss, 10)
+```
+
+But we can visualize the structure of missing data
+
+```{r}
+ggplot(db_miss, aes(x = reorder(skim_variable, +p_missing) , y =  p_missing)) +
+  geom_bar(stat = "identity", fill = "skyblue", color = "black") +
+  coord_flip() +
+  labs(title = "N Missing Per Variable", x = "Var Name", y = "Missings")+ 
+  theme(axis.text = element_text(size = 5))  
+```
+
+There are a lot of variables. Let's check the head and the tail of this data frame 
+
+```{r}
+## visualize the 40 variables with the mayor number of missing values
+ggplot(head(db_miss, 40), aes(x = reorder(skim_variable, +p_missing) , y =  p_missing)) +
+  geom_bar(stat = "identity", fill = "skyblue", color = "black") +
+  coord_flip() +
+  labs(title = "N Missing Per Variable", x = "Var Name", y = "Missings") +
+  theme(axis.text = element_text(size = 8))  # Set size for axis labels
+```
+
+```{r}
+## visualize the 40 variables with less missing values
+ggplot(tail(db_miss, 40), aes(x = reorder(skim_variable, +p_missing) , y =  p_missing)) +
+  geom_bar(stat = "identity", fill = "skyblue", color = "black") +
+  coord_flip() +
+    labs(title = "N Missing Per Variable", x = "Var Name", y = "Missings") +
+    theme(axis.text = element_text(size = 8))  # Set size for axis labels
+```
+
+Here we are going to focus in a set of variables. Since there is a lot of variables in the data-set it can get overwhelming! Hence it is a good idea to focus in a subset of variables. 
+
+```{r}
+## select some variables
+db<- db %>% select( directorio, secuencia_p, orden, estrato1, sex, age, ocu, oficio, orden, totalHoursWorked,
+                    dsi, ie , formal, informal, sizeFirm , regSalud, maxEducLevel, ingtot,
+                    ingtotes,ingtotob, y_salary_m, y_total_m)
+```
+
+We can use the package [visdat](https://github.com/ropensci/visdat) to get a visual of where we can find missing values
+
+```{r}
+## Look at the missing variables by type. 
+vis_dat(db)
+```
+
+```{r}
+### Look at the missing variables
+vis_miss(db)
+```
+
+Sometimes if a variable has a missing value others tend to have missing values as well. 
+
+```{r}
+# create a dataset with all variables== 1 if missing
+db2 <- db %>% mutate_all(~ifelse(!is.na(.), 1, 0))
+## drop  variables with not missing or  with all missing.
+db2 <-  db2 %>%  select(which(apply(db2, 2, sd) > 0))
+```
+
+Here we will use the package [corrplot](https://cran.r-project.org/web/packages/corrplot/vignettes/corrplot-intro.html) to visualize a correlation matrix of how missing values are correlated among different variables. 
+
+```{r}
+M <- cor(db2)
+corrplot(M) 
+```
+
+## Methods to impute missing values
+
+Missing data is everywhere!! So we better have a way to deal with it. Sadly there is not a magic formula to do that. The best solution depends on the context and usually the decisions we made have an important impact in the power of our models. 
+
+According to Abrevaya and Donald (2017) there are 3 common ways to deal with missing data. 
+
+1. The complete data method: Just drop observations with missing data. 
+2. The dummy variable method: enter a 0 for the missing information and include an additional dummy (indicator) variable that indicates "missingness"
+3. Imputation: where the missing covariate is estimated based on the other available data. 
+
+Linear imputation is a simple version of this approach in which a linear regression using the complete case observations is used to impute the missing values.
+
+### Missing values that are not missing
+
+Look at the following code and the results we obtained. Do you notice any differences from the previous graphs?
+
+```{r}
+dummy<- db %>% filter(ocu== 1)
+vis_miss(dummy)
+```
+
+we can see that the missing in `totalHoursWorked` in the previous graph is due only to the fact that missing in this case means zero hours worked, that is, the values we were considering as missing actually corresponded to values of workers that were not occupied and thus whose `totalHoursWorked` were 0. 
+
+Hence an obvious way to dealing with missing data in `totalHoursWorked` is as follows:
+
+```{r}
+db <- db  %>%
+  mutate(totalHoursWorked = ifelse(ocu == 0, 0, totalHoursWorked))
+```
+
+**Question**: can you find another variable that can be imputed using the same kind of reasoning? If you find it, send me a message on slack!! 
+
+### Method 1: Mean/Median
+
+Let's look at the distribution of `maxEducLevel`
+
+```{r}
+ggplot(db, aes(maxEducLevel)) +
+  geom_histogram(color = "#000000", fill = "#0099F8") +
+  ggtitle("Max Edu Distribution") +
+  theme_classic() +
+  theme(plot.title = element_text(size = 18))
+```
+
+When there is a categorical variable a simple way to impute a missing value is using replacing the missing values with the most common value.
+
+```{r}
+# calculating the most commun value of maxEducLevel. 
+mode_edu <- as.numeric(names(sort(table(db$maxEducLevel), decreasing = TRUE)[1]))
+
+# Imputing the missing value. 
+db <- db  %>%
+  mutate(maxEducLevel = ifelse(is.na(maxEducLevel) == TRUE, mode_edu , maxEducLevel))
+```
+
+For a continuous variable we can impute the `mean` or the `median.` 
+
+```{r}
+# total income in millions
+db <- db  %>%
+  mutate(ingtot =ingtot/1000000 )
+
+# Distribution of total income
+ggplot(db, aes(ingtot)) +
+  geom_histogram(color = "#000000", fill = "#0099F8") +
+  geom_vline(xintercept = median(db$ingtot, na.rm = TRUE), linetype = "dashed", color = "red") +
+  geom_vline(xintercept = mean(db$ingtot, na.rm = TRUE), linetype = "dashed", color = "blue") +  
+  ggtitle(" Ingreso Total") +
+  theme_classic() +
+  theme(plot.title = element_text(size = 18))
+```
+
+Since the distribution of total income has a long right tail, it's probably better to use the `median.` 
+
+```{r}
+# Imputing the missing values with the median
+db <- db  %>%
+  mutate(ingtot = ifelse(is.na(ingtot) == TRUE, median(db$ingtot, na.rm = TRUE) , ingtot))
+```
+
+Sometimes we can use another variable to impute the `median` or `mean`
+
+```{r}
+## get missing values
+is.na(db$y_total_m) %>% table()
+```
+
+```{r}
+## replace values:
+db %>% select(directorio,y_total_m) %>% tail()
+
+db = db %>% 
+     group_by(directorio) %>% 
+     mutate(mean_y_total_m = mean(y_total_m,na.rm=T))
+
+db %>% select(directorio,y_total_m,mean_y_total_m) %>% tail()
+```
+
+```{r}
+db = db %>%
+     mutate(y_total_m = ifelse(test = is.na(y_total_m)==T,
+                               yes = mean_y_total_m,
+                               no = y_total_m))
+
+db %>% select(directorio,y_total_m,mean_y_total_m) %>% tail()
+```
+
+### Method 2: Linear Regression Imputation
+
+Here we will impute the salary using a regression model where one of the explanatory variables is the total income. Probably not the best way to impute missing values in `y_salary_m` but this is just to illustrate how this method works. 
+
+```{r}
+# transform categorical to factor
+db$maxEducLevel<- factor(db$maxEducLevel)
+
+dummy_maxEducLevel <- as.data.frame(model.matrix(~ maxEducLevel - 1, data = db)) 
+#db<- db  %>% cbind(dummy_maxEducLevel) 
+db <- cbind(db, dummy_maxEducLevel)
+
+db %>% select(maxEducLevel,maxEducLevel1, maxEducLevel2,maxEducLevel3 ,maxEducLevel4 ,maxEducLevel5 ,maxEducLevel6, maxEducLevel7 ) %>% head() 
+```
+
+```{r}
+linear_imput_model <- lm(y_salary_m ~ ingtot + sex   + maxEducLevel3 + maxEducLevel4 + maxEducLevel5 + maxEducLevel6 + maxEducLevel7 , data = db)
+summary(linear_imput_model)
+
+db$predicted_y <- predict(linear_imput_model, newdata = db)
+
+db %>% select(y_salary_m, predicted_y, y_salary_m  ) %>% head() 
+```
+
+```{r}
+db<-  db %>%  mutate(y_salary_m = ifelse(is.na(y_salary_m) == TRUE, predicted_y , y_salary_m))
+
+db %>% select(y_salary_m, predicted_y, y_salary_m  ) %>% head() 
+```
+
+```{r}
+## drop recently created variables
+db<-  db %>% select(- maxEducLevel1, - maxEducLevel2, - maxEducLevel3, - maxEducLevel4, - maxEducLevel5, - maxEducLevel6, - maxEducLevel7,-predicted_y )
+```
+
+## References
+
+- Jason Abrevaya, Stephen G. Donald; A GMM Approach for Dealing with Missing Data on Regressors. The Review of Economics and Statistics 2017; 99 (4): 657–662 [[Available here]](https://uniandes.primo.exlibrisgroup.com/permalink/57U_UDLA/18hc8dd/cdi_openaire_primary_doi_ee3a1f6e3813b77d5a09d7e05e8f9d14)
+
+- Colin Gillespie and Robin Lovelace, 2017. Efficient R Programming, A Practical Guide to Smarter Programming [[Available here]](https://csgillespie.github.io/efficientR/)
+  - Cap. 3: Efficient programming  
+  - Cap. 4: Efficient programming
+
+- Kuhn, M., & Johnson, K. (2013). Applied predictive modeling (Vol. 26, p. 13). New York: Springer. [[Available here]](https://books.google.com.co/books/about/Applied_Predictive_Modeling.html?id=xYRDAAAAQBAJ&redir_esc=)
+  - Cap. 3: Data Pre-processing
+
+- Wickham, H., Çetinkaya-Rundel, M., & Grolemund, G. (2023). R for data science.
+  - Cap. 1: Data visualization
